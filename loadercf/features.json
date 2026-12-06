@@ -1,0 +1,13 @@
+{
+  "vis_on": true,
+  "esp_on": true,
+  "skel_on": true,
+  "aim_on": true,
+  "trig_on": true,
+  "ov_v": false,
+  "esp_hz": 180,
+  "handle_mode": "none",
+  "vis_vo": false,
+  "aim_vo": false,
+  "debug_hud": false
+}

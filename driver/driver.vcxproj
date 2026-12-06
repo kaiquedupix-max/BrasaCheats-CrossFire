@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{12345678-1234-1234-1234-123456789012}</ProjectGuid>
+    <RootNamespace>kdrv</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <TargetName>driver</TargetName>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ConfigurationType>Driver</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <DriverType>WDM</DriverType>
+    <TargetVersion>Windows10</TargetVersion>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.props" />
+  <Import Project="$(WindowsSDKDir)\Lib\$(WindowsSDKVersion)\km\KernelMode.props" Condition="exists('$(WindowsSDKDir)\Lib\$(WindowsSDKVersion)\km\KernelMode.props')" />
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    <Optimization>MaxSpeed</Optimization>
+    <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
+    <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
+    <OmitFramePointers>true</OmitFramePointers>
+    <StringPooling>true</StringPooling>
+    <WarningLevel>Level3</WarningLevel>
+    <TreatWarningAsError>false</TreatWarningAsError>
+    <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+    <BufferSecurityCheck>false</BufferSecurityCheck>
+    <ControlFlowGuard>false</ControlFlowGuard>
+    <SpectreMitigation>false</SpectreMitigation>
+    <PreprocessorDefinitions>_AMD64_;AMD64;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    <DisableSpecificWarnings>4201;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+    <AdditionalOptions>/GS- %(AdditionalOptions)</AdditionalOptions>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <PostBuildEventUseInBuild>true</PostBuildEventUseInBuild>
+    <PostBuildEvent>"C:\Users\maciotahook\Desktop\kdrv\driver\dolink.bat"</PostBuildEvent>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ClCompile Include="driver.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalOptions>/GS- /guard:cf- /D_AMD64_ /DAMD64 /DNDEBUG /I"C:\Program Files (x86)\Windows Kits\10\Include\10.0.28000.0\shared" /I"C:\Program Files (x86)\Windows Kits\10\Include\10.0.28000.0\km" %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

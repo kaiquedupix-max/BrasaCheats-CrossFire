@@ -1,0 +1,15 @@
+# Discord window enumeration
+# refreshed 2026-12-05 23:31:01
+# game client rect screen=(0,0)-(1920,1080)
+#
+# kind  hwnd               pid      visible exstyle      rect(screen)                  class / title
+top   0x00000000000C0B1A 10988    1       0x002800A8 (0,0)-(1920,1080) overlap=yes Chrome_WidgetWin_1 / Discord Overlay
+top   0x000000000002047C 7748     0       0x08200088 (0,0)-(1920,1080) overlap=yes DiscordDesktopOverlayInputTrap / Discord Overlay Input Trap
+top   0x0000000000090396 11044    0       0x00000100 (0,0)-(136,39) overlap=yes crashpad_SessionEndWatcher / 
+top   0x00000000000903C4 10988    0       0x00000100 (78,78)-(1518,831) overlap=yes Chrome_WidgetWin_0 / 
+child 0x00000000001B064A 10988    1       0x00000020 (0,0)-(1920,1080) overlap=yes Chrome_RenderWidgetHostHWND / Chrome Legacy Window
+child 0x00000000002A05A6 10792    1       0x00280024 (0,0)-(1920,1080) overlap=yes Intermediate D3D Window / 
+child 0x000000000004045A 10988    0       0x00000020 (0,0)-(1920,1032) overlap=yes Chrome_RenderWidgetHostHWND / Chrome Legacy Window
+#
+# accepted top-level: hwnd=0x00000000000C0B1A class=Chrome_WidgetWin_1 title=Discord Overlay
+# accepted cef child: hwnd=0x00000000001B064A class=Chrome_RenderWidgetHostHWND title=Chrome Legacy Window

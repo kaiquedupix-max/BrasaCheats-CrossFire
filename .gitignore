@@ -1,0 +1,20 @@
+# Generated build output and local runtime state
+crossfire_opencode/build/
+loadercf/build/
+*.obj
+*.pdb
+*.ilk
+*.tlog/
+*.ipch
+*.res
+*.log
+crossfire_menu.ini
+features.local.json
+*.pfx
+*.p12
+*.key
+*.env
+.env.*
+KEY.txt
+sign.bat
+signtool.exe
