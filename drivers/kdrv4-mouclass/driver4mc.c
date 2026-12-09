@@ -1074,15 +1074,13 @@ static NTSTATUS HandleIoctl(PIO_STACK_LOCATION stack, PIRP Irp, ULONG_PTR *infor
     }
 #endif /* KDRV_DEBUG */
 
-    /* ---- TRACE (IntersectSegment via APC) — debug only ---- */
-#ifdef KDRV_DEBUG
+    /* ---- TRACE (IntersectSegment via APC) ---- */
     if (ioctl == IOCTL_KDRV4MC_TRACE) {
         if (inputSize  < sizeof(KDRV4MC_TRACE_PKT) ||
             outputSize < sizeof(KDRV4MC_TRACE_PKT))
             return STATUS_BUFFER_TOO_SMALL;
         return KdrvHandleTrace((KDRV4MC_TRACE_PKT *)inputBuffer, information);
     }
-#endif /* KDRV_DEBUG */
 
     /* ---- INJECT (own buffer layout, not KDRV_CMD) ---- */
     if (ioctl == IOCTL_KDRV4MC_INJECT) {

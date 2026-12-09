@@ -58,7 +58,7 @@ typedef struct {
  * IOCTL_KDRV4MC_TRACE — in-process IntersectSegment via kernel APC.
  * Input+Output: KDRV4MC_TRACE_PKT (56 bytes, same buffer for both).
  *
- * APC page layout (PAGE_EXECUTE_READWRITE, allocated once per process attach):
+ * APC page layout (PAGE_READWRITE alloc → MDL write → ZwProtect(PAGE_EXECUTE_READ)):
  *   +0x000  TraceArg struct (40 bytes)
  *           +0x00  fn_ptr   uint64  IntersectSegment VA
  *           +0x08  iface_va uint64  ILTPhysics* VA

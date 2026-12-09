@@ -4,7 +4,7 @@
 #define KDRV_CMD_MAX 4096
 
 /* Bumped by tools/bump_kdrv_build_id.ps1 before every packaged build. */
-#define KDRV_BUILD_ID 4080u
+#define KDRV_BUILD_ID 4081u
 
 #define OP_PING       0
 #define OP_READ       1

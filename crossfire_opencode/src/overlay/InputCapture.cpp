@@ -114,8 +114,8 @@ void InputCapture::beginCapture(HWND overlayHwnd, HWND gameHwnd)
 
     // Raw input is only needed for the wheel; it is registered on the window we
     // already own and never alters it.
-    /* input_sink=false: OwnWindowSurface owns the HWND and receives WM_INPUT directly */
-    if (!m_flags.no_rawinput) register_raw_mouse(overlayHwnd, false, false);
+    /* RIDEV_INPUTSINK obrigatório: janela tem WS_EX_NOACTIVATE e nunca vira foreground */
+    if (!m_flags.no_rawinput) register_raw_mouse(overlayHwnd, false, true);
 
     POINT pt{};
     if (GetCursorPos(&pt) && m_coord && IsWindow(m_coord))

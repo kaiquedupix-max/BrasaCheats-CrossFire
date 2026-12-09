@@ -60,7 +60,7 @@ struct KDRV_VERSION_INFO_LOCAL {
 
 // Keep synchronized with KDRV_BUILD_ID in shared/kdrv_shared.h. This client
 // must not attach to a pre-hardening driver build.
-static constexpr DWORD KDRV_REQUIRED_BUILD_ID = 4080u;
+static constexpr DWORD KDRV_REQUIRED_BUILD_ID = 4081u;
 
 static bool has_hex_hash(const char* hash)
 {
