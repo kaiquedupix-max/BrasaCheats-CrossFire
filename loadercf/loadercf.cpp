@@ -473,7 +473,7 @@ static bool add_tray_icon(void) {
     HMODULE module = GetModuleHandleW(nullptr);
     g_tray.hIcon = module ? LoadIconW(module, MAKEINTRESOURCEW(1)) : nullptr;
     if (!g_tray.hIcon) g_tray.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy_s(g_tray.szTip, L"Brasa Cheats | CrossFire (running)");
+    wcscpy_s(g_tray.szTip, L"CrossFire (running)");
     g_tray_added = Shell_NotifyIconW(NIM_ADD, &g_tray) != FALSE;
     if (g_tray_added) {
         g_tray.uVersion = NOTIFYICON_VERSION_4;
@@ -2160,7 +2160,7 @@ static void render_frame() {
     render_logo_centered(40.0f);
     ImGui::Dummy(ImVec2(0, 1));
     {
-        const char *t = "Brasa Cheats";
+        const char *t = "CrossFire";
         float tx = ImGui::GetStyle().WindowPadding.x +
             (ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(t).x) * 0.5f;
         ImGui::SetCursorPosX(tx);

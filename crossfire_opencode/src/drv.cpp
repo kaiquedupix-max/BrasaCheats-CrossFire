@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <ctype.h>
 #include "drv.h"
+#include "aim.h"
 
 static_assert(sizeof(KDRV_CMD) == 4096, "KDRV_CMD must be 4096 bytes");
 static_assert(offsetof(KDRV_CMD, status)   == 0x20, "status must be 0x20");
@@ -53,18 +54,18 @@ typedef LONG (NTAPI* NtCloseFn)(HANDLE);
 struct KDRV_VERSION_INFO_LOCAL {
     ULONG struct_size;
     ULONG build_id;
-    CHAR text_sha256[65];
+    CHAR text_hash[65];
 };
 #pragma pack(pop)
 
 // Keep synchronized with KDRV_BUILD_ID in shared/kdrv_shared.h. This client
 // must not attach to a pre-hardening driver build.
-static constexpr DWORD KDRV_REQUIRED_BUILD_ID = 4079u;
+static constexpr DWORD KDRV_REQUIRED_BUILD_ID = 4080u;
 
 static bool has_hex_hash(const char* hash)
 {
-    if (!hash || hash[64] != 0) return false;
-    for (int i = 0; i < 64; ++i)
+    if (!hash) return false;
+    for (int i = 0; i < 8; ++i)
         if (!isxdigit((unsigned char)hash[i])) return false;
     return true;
 }
@@ -79,7 +80,7 @@ static bool verify_device(HANDLE device, DWORD* build_id)
         returned != sizeof(version) ||
         version.struct_size != sizeof(version) ||
         version.build_id != KDRV_REQUIRED_BUILD_ID ||
-        !has_hex_hash(version.text_sha256))
+        !has_hex_hash(version.text_hash))
         return false;
     if (build_id) *build_id = version.build_id;
     return true;
@@ -203,6 +204,7 @@ bool drv_open()
 
 void drv_close()
 {
+    aim_release();  // libera LMB antes de fechar o handle
     if (g_dev != INVALID_HANDLE_VALUE) {
         CloseHandle(g_dev);
         g_dev = INVALID_HANDLE_VALUE;
@@ -332,4 +334,25 @@ uint64_t drv_module_base(DWORD pid, const char* name)
     for (int i = 0; i < n; ++i)
         if (_stricmp(mods[i].name, name) == 0) return mods[i].base;
     return 0;
+}
+
+bool drv_read_batch(KdrvBatchCmd* bc)
+{
+    // drv_read ainda usa IOCTL_KDRV_READ direto — batch é o caminho preferencial
+    if (g_dev == INVALID_HANDLE_VALUE || !bc) return false;
+    ULONG returned = 0;
+    InterlockedIncrement64(&g_ioctl_calls);
+    AcquireSRWLockExclusive(&g_lock);
+    BOOL ok = DeviceIoControl(g_dev, IOCTL_KDRV_BATCH_READ_VAL,
+                              bc, sizeof(*bc), bc, sizeof(*bc),
+                              &returned, nullptr);
+    ReleaseSRWLockExclusive(&g_lock);
+    if (!ok || returned != sizeof(*bc)) return false;
+    // acumula contadores para os descs bem-sucedidos
+    for (ULONG i = 0; i < bc->count && i < 64; i++) {
+        if (bc->fail_mask & (1ULL << i)) continue;
+        InterlockedIncrement64(&g_read_ioctls);
+        InterlockedExchangeAdd64(&g_read_bytes, bc->desc[i].size);
+    }
+    return true;
 }

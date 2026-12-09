@@ -22,6 +22,7 @@ struct Features {
     bool aim_visible_only;   // legacy key; filters by the current Player::visible classifier
     bool visibility_enabled; // enables geometric camera filtering; never wall occlusion
     bool     debug_hud;          // show extended debug counters on screen
+    bool     capture_exclude;    // exclude overlay from screen capture (WDA_EXCLUDEFROMCAPTURE)
     uint64_t is_fn_rva;          // IntersectSegment RVA in crossfire.exe (0=APC disabled)
     uint64_t is_iface_rva;       // ILTPhysics g_pLTBase absolute VA (0=APC disabled)
 };

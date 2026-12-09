@@ -22,6 +22,7 @@ static void set_defaults(Features* f)
     f->aim_visible_only   = false;
     f->visibility_enabled = true;
     f->debug_hud          = true;
+    f->capture_exclude    = true;
     f->is_fn_rva          = 0;
     f->is_iface_rva       = 0;
 }
@@ -134,6 +135,7 @@ Features features_load()
     }
     json_bool(buf, "aim_vo",             &f.aim_visible_only);
     json_bool(buf, "debug_hud",          &f.debug_hud);
+    json_bool(buf, "capture_exclude",    &f.capture_exclude);
     json_uint64_hex(buf, "is_fn_rva",    &f.is_fn_rva);
     json_uint64_hex(buf, "is_iface_rva", &f.is_iface_rva);
     return f;

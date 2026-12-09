@@ -91,6 +91,7 @@ struct DebugCounters {
     int       bone_valid[CF_MAX_PLAYERS];
     int       health_disp[CF_MAX_PLAYERS];
     int       bone_count_total;
+    AimDiag   aim;
 };
 static DebugCounters g_dbg{};
 static volatile DWORD g_connected_pid = 0;
@@ -321,7 +322,7 @@ static DWORD WINAPI data_worker(LPVOID)
     LARGE_INTEGER qpc_freq{}, next_sample_qpc{};
     QueryPerformanceFrequency(&qpc_freq);
     DrvCounters previous_stats{};
-    ULONGLONG previous_input = 0;
+
     ULONGLONG out_of_match_since = 0;
     bool observed_match = false;
     bool match_exit_notified = false;
@@ -368,6 +369,13 @@ static DWORD WINAPI data_worker(LPVOID)
             AcquireSRWLockExclusive(&g_feat_lock);
             g_features = f;
             ReleaseSRWLockExclusive(&g_feat_lock);
+            if (g_is_own_surface && g_surface) {
+                static bool s_capture_excluded = false;
+                if (s_capture_excluded != f.capture_exclude) {
+                    s_capture_excluded = f.capture_exclude;
+                    own_window_set_capture_excluded(g_surface, s_capture_excluded);
+                }
+            }
         }
 
         EspConfig esp; AimCfg aim; Features feat;
@@ -447,7 +455,6 @@ static DWORD WINAPI data_worker(LPVOID)
         if (!stats_initialized || now - last_stats >= 1000) {
             DrvCounters current_stats{};
             drv_counters_snapshot(&current_stats);
-            const ULONGLONG input_total = aim_sendinput_total();
             if (stats_initialized) {
                 const ULONGLONG elapsed = now - last_stats;
                 auto rate = [elapsed](ULONGLONG cur, ULONGLONG prev) {
@@ -457,7 +464,8 @@ static DWORD WINAPI data_worker(LPVOID)
                 stats.ioctl_per_s       = rate(current_stats.ioctl_calls,  previous_stats.ioctl_calls);
                 stats.read_ioctl_per_s  = rate(current_stats.read_ioctls,  previous_stats.read_ioctls);
                 stats.read_bytes_per_s  = rate(current_stats.read_bytes,   previous_stats.read_bytes);
-                stats.send_input_per_s  = rate(input_total, previous_input);
+                stats.send_input_per_s  = 0;
+                stats.aim               = aim_diag_snapshot();
                 HWND fg = GetForegroundWindow();
                 stats.foreground_hwnd = (ULONGLONG)(ULONG_PTR)fg;
                 if (fg) {
@@ -468,6 +476,12 @@ static DWORD WINAPI data_worker(LPVOID)
                 AcquireSRWLockExclusive(&g_lock);
                 memcpy(&g_dbg, &stats, sizeof(g_dbg));
                 ReleaseSRWLockExclusive(&g_lock);
+
+                logf("aimdiag acq=%d overshoot=%.3f residual=%.3f hold=%llums",
+                     stats.aim.acq_count,
+                     (double)stats.aim.avg_overshoot,
+                     (double)stats.aim.avg_residual,
+                     (unsigned long long)stats.aim.last_hold_ms);
 
                 logf("kickstat cell=%s handle=%s esp_hz=%d "
                      "aim=%d trigger=%d ioctl/s=%llu read/s=%llu "
@@ -500,7 +514,6 @@ static DWORD WINAPI data_worker(LPVOID)
                      stats.foreground_title);
             }
             previous_stats = current_stats;
-            previous_input = input_total;
             last_stats = now;
             stats_initialized = true;
         }
@@ -728,6 +741,16 @@ static void render_frame()
         const ImVec2 c3s = ImGui::CalcTextSize(c3);
         bg->AddRectFilled(ImVec2(8, hy - 1), ImVec2(14 + c3s.x + 6, hy + lh + 1), bgcol, 2.0f);
         bg->AddText(ImVec2(12, hy), IM_COL32(140, 210, 240, 220), c3);
+        hy += lh + 2.0f;
+
+        char c4[128];
+        snprintf(c4, sizeof(c4), "aim: acq=%d overshoot=%.2f residual=%.2f hold=%llums",
+                 dbg.aim.acq_count,
+                 (double)dbg.aim.avg_overshoot, (double)dbg.aim.avg_residual,
+                 (unsigned long long)dbg.aim.last_hold_ms);
+        const ImVec2 c4s = ImGui::CalcTextSize(c4);
+        bg->AddRectFilled(ImVec2(8, hy - 1), ImVec2(14 + c4s.x + 6, hy + lh + 1), bgcol, 2.0f);
+        bg->AddText(ImVec2(12, hy), IM_COL32(190, 240, 140, 220), c4);
     }
 
     if (g_menu_open) {

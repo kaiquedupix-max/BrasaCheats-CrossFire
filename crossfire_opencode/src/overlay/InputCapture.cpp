@@ -28,12 +28,13 @@ static InputCapture s_capture_instance;
 InputCapture& get_input_capture() { return s_capture_instance; }
 
 // ── raw input helpers (wheel only) ────────────────────────────────────────────
-static bool register_raw_mouse(HWND hwnd, bool remove)
+static bool register_raw_mouse(HWND hwnd, bool remove, bool input_sink = true)
 {
     RAWINPUTDEVICE rid{};
     rid.usUsagePage = 0x01;
     rid.usUsage     = 0x02; // mouse
-    rid.dwFlags     = remove ? RIDEV_REMOVE : (RIDEV_INPUTSINK | RIDEV_DEVNOTIFY);
+    DWORD active_flags = input_sink ? (RIDEV_INPUTSINK | RIDEV_DEVNOTIFY) : RIDEV_DEVNOTIFY;
+    rid.dwFlags     = remove ? RIDEV_REMOVE : active_flags;
     rid.hwndTarget  = remove ? nullptr : hwnd;
     BOOL ok = RegisterRawInputDevices(&rid, 1, sizeof(rid));
     iclog("RegisterRawInputDevices(remove=%d) -> %s err=%lu", (int)remove,
@@ -113,7 +114,8 @@ void InputCapture::beginCapture(HWND overlayHwnd, HWND gameHwnd)
 
     // Raw input is only needed for the wheel; it is registered on the window we
     // already own and never alters it.
-    if (!m_flags.no_rawinput) register_raw_mouse(overlayHwnd, false);
+    /* input_sink=false: OwnWindowSurface owns the HWND and receives WM_INPUT directly */
+    if (!m_flags.no_rawinput) register_raw_mouse(overlayHwnd, false, false);
 
     POINT pt{};
     if (GetCursorPos(&pt) && m_coord && IsWindow(m_coord))

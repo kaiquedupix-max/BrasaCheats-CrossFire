@@ -113,7 +113,7 @@ PDRIVER_OBJECT g_DriverObject = NULL;
 PVOID g_DriverBase = NULL;
 SIZE_T g_DriverSize = 0;
 static PDEVICE_OBJECT g_KdrvDeviceObject = NULL;
-static CHAR g_DriverTextSha256[65] = {};
+static ULONG g_DriverTextFnv = 0;
 static PVOID g_MappedBase = NULL;
 static ULONG g_MappedSize = 0;
 static volatile LONG g_pool_live_allocations;
@@ -170,6 +170,36 @@ static NTSTATUS KdrvGetImageSize(PVOID imageBase, PULONG imageSize)
         return STATUS_SUCCESS;
     }
     __except (EXCEPTION_EXECUTE_HANDLER) { return GetExceptionCode(); }
+}
+
+/* FNV-1a 32-bit sobre a secção .text do driver — substitui SHA-256 no GET_VERSION */
+static ULONG KdrvFnv1a(const UCHAR *data, ULONG size)
+{
+    ULONG h = 0x811c9dc5UL;
+    for (ULONG i = 0; i < size; i++) { h ^= data[i]; h *= 0x01000193UL; }
+    return h;
+}
+
+static ULONG KdrvFnv1aTextSection(PVOID imageBase, ULONG imageSize)
+{
+    ULONG textRva = 0, textSize = 0;
+    __try {
+        PIMAGE_DOS_HEADER dos = (PIMAGE_DOS_HEADER)imageBase;
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < sizeof(*dos) ||
+            (ULONG)dos->e_lfanew > imageSize - sizeof(IMAGE_NT_HEADERS64)) return 0;
+        PIMAGE_NT_HEADERS64 nt = (PIMAGE_NT_HEADERS64)((PUCHAR)imageBase + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
+        PIMAGE_SECTION_HEADER sec = IMAGE_FIRST_SECTION(nt);
+        for (USHORT i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+            if (RtlCompareMemory(sec[i].Name, ".text", 5) == 5) {
+                textRva  = sec[i].VirtualAddress;
+                textSize = sec[i].Misc.VirtualSize;
+                break;
+            }
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    if (!textSize || textRva > imageSize || textSize > imageSize - textRva) return 0;
+    return KdrvFnv1a((PUCHAR)imageBase + textRva, textSize);
 }
 
 static NTSTATUS KdrvHashImageText(PVOID imageBase, ULONG imageSize, PCHAR hashOut)
@@ -356,19 +386,58 @@ static NTSTATUS KdrvTraceEnsurePage(PEPROCESS proc, ULONG pid)
     g_trace_page = NULL;
     g_trace_pid  = 0;
 
-    PVOID   page  = NULL;
-    SIZE_T  sz    = 0x1000;
+    PVOID  page = NULL;
+    SIZE_T sz   = 0x1000;
     KAPC_STATE apc;
     KeStackAttachProcess(proc, &apc);
+
+    /* Aloca RW (sem execute) — evita página RWX observável */
     NTSTATUS st = ZwAllocateVirtualMemory(NtCurrentProcess(), &page, 0, &sz,
                                           MEM_COMMIT | MEM_RESERVE,
-                                          PAGE_EXECUTE_READWRITE);
-    if (NT_SUCCESS(st)) {
+                                          PAGE_READWRITE);
+    if (!NT_SUCCESS(st)) {
+        KeUnstackDetachProcess(&apc);
+        DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
+            "[KDRV4MC:TRACE] page alloc pid=%lu st=0x%08X\n", pid, (ULONG)st);
+        return st;
+    }
+
+    /* MDL: mapeia VA do processo em kernel-RW, escreve stub, libera mapeamento */
+    PMDL mdl = IoAllocateMdl(page, (ULONG)sz, FALSE, FALSE, NULL);
+    if (!mdl) {
+        SIZE_T fsz = 0;
+        ZwFreeVirtualMemory(NtCurrentProcess(), &page, &fsz, MEM_RELEASE);
+        KeUnstackDetachProcess(&apc);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    __try { MmProbeAndLockPages(mdl, UserMode, IoWriteAccess); }
+    __except(EXCEPTION_EXECUTE_HANDLER) {
+        st = GetExceptionCode();
+        IoFreeMdl(mdl);
+        SIZE_T fsz = 0;
+        ZwFreeVirtualMemory(NtCurrentProcess(), &page, &fsz, MEM_RELEASE);
+        KeUnstackDetachProcess(&apc);
+        return st;
+    }
+    PVOID kva = MmMapLockedPagesSpecifyCache(mdl, KernelMode, MmNonCached,
+                                              NULL, FALSE, NormalPagePriority);
+    if (kva) {
         __try {
-            RtlZeroMemory(page, 0x1000);
-            RtlCopyMemory((PUCHAR)page + 0x100,
-                          g_trace_stub, sizeof(g_trace_stub));
+            RtlZeroMemory(kva, 0x1000);
+            RtlCopyMemory((PUCHAR)kva + 0x100, g_trace_stub, sizeof(g_trace_stub));
         } __except(EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
+        MmUnmapLockedPages(kva, mdl);
+    } else { st = STATUS_INSUFFICIENT_RESOURCES; }
+    MmUnlockPages(mdl);
+    IoFreeMdl(mdl);
+
+    if (NT_SUCCESS(st)) {
+        /* Troca proteção para PAGE_EXECUTE_READ — sem RWX em nenhum momento */
+        PVOID  pb  = page;
+        SIZE_T psz = 0x1000;
+        ULONG  old = 0;
+        st = ZwProtectVirtualMemory(NtCurrentProcess(), &pb, &psz,
+                                     PAGE_EXECUTE_READ, &old);
     }
     KeUnstackDetachProcess(&apc);
 
@@ -819,11 +888,11 @@ static NTSTATUS RealInit(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPa
             KDRV_BUILD_ID, imageBase);
         return STATUS_INVALID_IMAGE_FORMAT;
     }
-    status = KdrvHashImageText(imageBase, imageSize, g_DriverTextSha256);
-    if (!NT_SUCCESS(status)) {
-        DbgPrint("[KDRV4MC] .text hash failed build=%lu status=0x%08X\n",
-            KDRV_BUILD_ID, status);
-        return status;
+    g_DriverTextFnv = KdrvFnv1aTextSection(imageBase, imageSize);
+    if (!g_DriverTextFnv) {
+        DbgPrint("[KDRV4MC] .text fnv failed build=%lu base=%p size=0x%lX\n",
+            KDRV_BUILD_ID, imageBase, imageSize);
+        return STATUS_INVALID_IMAGE_FORMAT;
     }
 
     static const WCHAR kDeviceName[] = L"\\Device\\Kdrv4Mc";
@@ -843,8 +912,8 @@ static NTSTATUS RealInit(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPa
             &deviceName, status);
         return status;
     }
-    DbgPrint("[KDRV4MC] IoCreateDevice OK build=%lu name=%wZ base=%p image=0x%lX sha256=%s\n",
-        KDRV_BUILD_ID, &deviceName, imageBase, imageSize, g_DriverTextSha256);
+    DbgPrint("[KDRV4MC] IoCreateDevice OK build=%lu name=%wZ base=%p image=0x%lX fnv=0x%08X\n",
+        KDRV_BUILD_ID, &deviceName, imageBase, imageSize, g_DriverTextFnv);
 
     DriverObject->MajorFunction[IRP_MJ_CREATE]         = DriverDispatch;
     DriverObject->MajorFunction[IRP_MJ_CLOSE]          = DriverDispatch;
@@ -972,14 +1041,18 @@ static NTSTATUS HandleIoctl(PIO_STACK_LOCATION stack, PIRP Irp, ULONG_PTR *infor
         RtlZeroMemory(version, sizeof(*version));
         version->struct_size = sizeof(*version);
         version->build_id    = KDRV_BUILD_ID;
-        RtlCopyMemory(version->text_sha256, g_DriverTextSha256, sizeof(version->text_sha256));
+        static const CHAR hex[] = "0123456789abcdef";
+        for (int _i = 0; _i < 8; _i++)
+            version->text_hash[_i] = hex[(g_DriverTextFnv >> ((7 - _i) * 4)) & 0xF];
+        /* text_hash[8..64] already zeroed by RtlZeroMemory */
         *information = sizeof(*version);
-        DbgPrint("[KDRV4MC] GET_VERSION build=%lu sha256=%s\n",
-            version->build_id, version->text_sha256);
+        DbgPrint("[KDRV4MC] GET_VERSION build=%lu fnv=0x%08X hash=%s\n",
+            version->build_id, g_DriverTextFnv, version->text_hash);
         return STATUS_SUCCESS;
     }
 
-    /* ---- RING_DUMP (variable output, not KDRV_CMD) ---- */
+    /* ---- RING_DUMP (variable output, not KDRV_CMD) — debug only ---- */
+#ifdef KDRV_DEBUG
     if (ioctl == IOCTL_KDRV4MC_RING_DUMP) {
         ULONG hdrSize    = offsetof(KDRV4MC_RING_DUMP, data);
         if (outputSize < hdrSize) return STATUS_BUFFER_TOO_SMALL;
@@ -999,14 +1072,17 @@ static NTSTATUS HandleIoctl(PIO_STACK_LOCATION stack, PIRP Irp, ULONG_PTR *infor
         *information = hdrSize + copyBytes;
         return STATUS_SUCCESS;
     }
+#endif /* KDRV_DEBUG */
 
-    /* ---- TRACE (IntersectSegment via APC) ---- */
+    /* ---- TRACE (IntersectSegment via APC) — debug only ---- */
+#ifdef KDRV_DEBUG
     if (ioctl == IOCTL_KDRV4MC_TRACE) {
         if (inputSize  < sizeof(KDRV4MC_TRACE_PKT) ||
             outputSize < sizeof(KDRV4MC_TRACE_PKT))
             return STATUS_BUFFER_TOO_SMALL;
         return KdrvHandleTrace((KDRV4MC_TRACE_PKT *)inputBuffer, information);
     }
+#endif /* KDRV_DEBUG */
 
     /* ---- INJECT (own buffer layout, not KDRV_CMD) ---- */
     if (ioctl == IOCTL_KDRV4MC_INJECT) {
@@ -1030,19 +1106,69 @@ static NTSTATUS HandleIoctl(PIO_STACK_LOCATION stack, PIRP Irp, ULONG_PTR *infor
             return STATUS_SUCCESS;
         }
 
+        /* valida botões antes de injetar qualquer coisa */
+        for (ULONG i = 0; i < inj->count; i++) {
+            if (inj->moves[i].buttons & ~(USHORT)0x003Fu) {
+                inj->status = STATUS_INVALID_PARAMETER;
+                return STATUS_SUCCESS;
+            }
+        }
+
         for (ULONG i = 0; i < inj->count; i++) {
             MOUSE_INPUT_DATA data = {};
-            data.UnitId      = g_mc_unit_id;
-            data.Flags       = 0;
-            data.LastX       = inj->moves[i].dx;
-            data.LastY       = inj->moves[i].dy;
-            data.ButtonFlags = inj->moves[i].buttons;
-            ULONG consumed   = 0;
+            data.UnitId           = g_mc_unit_id;
+            data.Flags            = MOUSE_MOVE_RELATIVE;  /* explícito */
+            data.LastX            = inj->moves[i].dx;
+            data.LastY            = inj->moves[i].dy;
+            data.ButtonFlags      = inj->moves[i].buttons;
+            data.ButtonData       = 0;                    /* explícito */
+            data.ExtraInformation = 0;                    /* explícito */
+            ULONG consumed        = 0;
             g_mc_service(g_mc_device, &data, &data + 1, &consumed);
             KdrvMcRingLog(MC_LOG_INJECT, STATUS_SUCCESS,
                 inj->moves[i].dx, inj->moves[i].dy);
         }
         inj->status = STATUS_SUCCESS;
+        return STATUS_SUCCESS;
+    }
+
+    /* ---- BATCH READ ---- */
+    if (ioctl == IOCTL_KDRV_BATCH_READ) {
+        if (inputSize  < sizeof(KDRV_BATCH_CMD) ||
+            outputSize < sizeof(KDRV_BATCH_CMD))
+            return STATUS_BUFFER_TOO_SMALL;
+        KDRV_BATCH_CMD *bc = (KDRV_BATCH_CMD *)inputBuffer;
+        *information = sizeof(KDRV_BATCH_CMD);
+        if (bc->count == 0 || bc->count > KDRV_BATCH_MAX) {
+            bc->fail_mask = ~0ULL; return STATUS_SUCCESS;
+        }
+        bc->fail_mask = 0;
+        for (ULONG i = 0; i < bc->count; i++) {
+            KDRV_BATCH_DESC *d = &bc->desc[i];
+            if (d->size == 0 || (ULONG)d->data_off + d->size > sizeof(bc->data) ||
+                d->pid == 0 || !IsPidAllowed(d->pid) || d->addr < 0x10000) {
+                bc->fail_mask |= (1ULL << i); continue;
+            }
+            PEPROCESS proc = NULL;
+            if (!NT_SUCCESS(PsLookupProcessByProcessId((HANDLE)(ULONG_PTR)d->pid, &proc))) {
+                bc->fail_mask |= (1ULL << i); continue;
+            }
+            PVOID tmp = KdrvAllocatePool(d->size, 'bBKK');
+            if (!tmp) { ObDereferenceObject(proc); bc->fail_mask |= (1ULL << i); continue; }
+            {
+                KAPC_STATE apc; MM_COPY_ADDRESS sa = {0}; SIZE_T got = 0;
+                sa.VirtualAddress = (PVOID)(ULONG_PTR)d->addr;
+                KeStackAttachProcess(proc, &apc);
+                NTSTATUS st = MmCopyMemory(tmp, sa, d->size, MM_COPY_MEMORY_VIRTUAL, &got);
+                KeUnstackDetachProcess(&apc);
+                if (NT_SUCCESS(st) && got == d->size)
+                    RtlCopyMemory(bc->data + d->data_off, tmp, d->size);
+                else
+                    bc->fail_mask |= (1ULL << i);
+            }
+            KdrvFreePool(tmp, 'bBKK');
+            ObDereferenceObject(proc);
+        }
         return STATUS_SUCCESS;
     }
 
